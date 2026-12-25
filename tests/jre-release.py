@@ -1,4 +1,5 @@
 """Exercise release selection and ordering without credentials or network access."""
+import io
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "eng"))
@@ -28,6 +30,18 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(len(self.sources), len({p["releaseName"] for p in hosts.values()}))
         with self.assertRaises(ValueError):
             release.check_inputs(self.manifest, self.directory, "wrong-commit")
+
+    def test_incomplete_host_set(self):
+        hosts = dict(self.manifest["platforms"])
+        del hosts["linux-musl-arm64"]
+        with self.assertRaisesRegex(ValueError, "host set"):
+            release.check_inputs(dict(self.manifest, platforms=hosts), self.directory, self.commit)
+
+    def test_incomplete_runtime(self):
+        with ZipFile(io.BytesIO(), "w") as package:
+            package.writestr("jre/bin/java", "wrong launcher")
+            with self.assertRaisesRegex(KeyError, "java.exe"):
+                release.check_runtime(package, "win-arm64", self.manifest["platforms"]["win-arm64"])
 
     def simulate(self, *, existing=False, error=None):
         assets = self.packages + self.sources

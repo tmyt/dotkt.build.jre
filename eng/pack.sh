@@ -3,6 +3,10 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 root="$(cd .. && pwd)"
+# Native jq on Windows otherwise adds CR to the values consumed by Bash.
+if [[ "${OSTYPE:-}" == msys* ]]; then
+  jq() { command jq --binary "$@"; }
+fi
 version="$(jq -er .version jre.json)"
 output="$root/build/jre/$version"
 mkdir -p "$root/build/jre/downloads" "$output/packages"
@@ -38,6 +42,10 @@ if [[ "$*" == --sources ]]; then
   exit 0
 fi
 
+if [[ "$*" == --host ]]; then
+  host="$(dotnet msbuild DotKt.Build.Jre.csproj -getProperty:NETCoreSdkPortableRuntimeIdentifier | tr -d '\r')"
+  set -- "$host"
+fi
 if (( $# == 0 )); then
   set -- $(jq -r '.platforms | keys[]' jre.json)
 fi
@@ -67,6 +75,10 @@ for rid in "$@"; do
     [[ -s "$home/$file" ]] || { echo "Missing $file in $archive" >&2; exit 1; }
   done
   cp -RL "$home" "$stage/jre"
+  # MSBuild properties need native paths even when Git Bash launched dotnet.
+  if [[ "${OSTYPE:-}" == msys* ]]; then
+    stage="$(cygpath -m "$stage")"
+  fi
   dotnet pack DotKt.Build.Jre.csproj --nologo -v:q -o "$output/packages" \
     -p:Version="$version" -p:HostRid="$rid" -p:JreReleaseName="$release" \
     -p:JreDirectory="$stage/jre" -p:BaseIntermediateOutputPath="$stage/obj/" \

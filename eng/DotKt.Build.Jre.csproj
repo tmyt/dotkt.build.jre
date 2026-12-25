@@ -20,6 +20,8 @@
   </Target>
   <ItemGroup>
     <None Include="README.md;jre.json" Pack="true" PackagePath="/" />
-    <None Include="$(JreDirectory)/**" Condition="'$(JreDirectory)' != ''" Pack="true" PackagePath="jre/" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(JreDirectory)' != ''">
+    <None Include="$([MSBuild]::EnsureTrailingSlash('$(JreDirectory)'))**" Pack="true" PackagePath="jre/" />
   </ItemGroup>
 </Project>

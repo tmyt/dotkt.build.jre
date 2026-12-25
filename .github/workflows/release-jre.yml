@@ -12,6 +12,7 @@ concurrency:
 
 jobs:
   tag:
+    environment: release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,10 +20,13 @@ jobs:
         run: |
           version=$(jq -er .version eng/jre.json)
           test "$GITHUB_REF" = "refs/tags/jre-v$version"
+          git ls-remote --tags origin "$GITHUB_REF^{}" | grep -Fqx "$GITHUB_SHA"$'\t'"$GITHUB_REF^{}"
 
   verify:
     needs: tag
     uses: ./.github/workflows/verify-jre.yml
+    with:
+      release: true
 
   publish:
     needs: verify

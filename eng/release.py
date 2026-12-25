@@ -18,13 +18,26 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+HOSTS = {f"{platform}-{arch}" for platform in ("linux", "linux-musl", "osx", "win") for arch in ("x64", "arm64")}
+
+
+def check_runtime(package, rid, entry):
+    launcher = "java.exe" if rid.startswith("win-") else "java"
+    for path in (f"bin/{launcher}", "release", "NOTICE", "legal/java.base/LICENSE"):
+        if not package.getinfo(f"jre/{path}").file_size:
+            raise ValueError(f"Empty runtime file for {rid}: {path}")
+    expected = f'JAVA_RUNTIME_VERSION="{entry["openjdkVersion"]}"'
+    if expected not in package.read("jre/release").decode().splitlines():
+        raise ValueError(f"Unexpected Java version for {rid}")
+
+
 def check_inputs(manifest, directory, commit):
     version = manifest["version"]
     packages = []
     sources = []
     platforms = manifest["platforms"]
-    if not platforms:
-        raise ValueError("No JRE hosts in the manifest")
+    if set(platforms) != HOSTS:
+        raise ValueError(f"Unexpected JRE host set: {set(platforms) ^ HOSTS}")
     for rid in sorted(platforms):
         name = f"DotKt.Build.Jre.{rid}"
         path = directory / "packages" / f"{name}.{version}.nupkg"
@@ -34,6 +47,7 @@ def check_inputs(manifest, directory, commit):
                     or metadata.find("{*}repository").get("commit") != commit
                     or json.loads(package.read("jre.json")) != manifest):
                 raise ValueError(f"Incorrect package identity or provenance for {path}")
+            check_runtime(package, rid, platforms[rid])
         packages.append(path)
     for release in sorted({entry["releaseName"] for entry in platforms.values()}):
         source = manifest["sources"][release]

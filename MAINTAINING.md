@@ -20,6 +20,9 @@ the revision advances. Use `update-jre.sh --bump-revision` for packaging fixes.
 With no arguments the packer builds all hosts into
 `build/jre/<version>/packages`. The source step stages the matching Temurin
 source archives in the sibling `sources` directory. Neither step publishes.
+Normal CI checks all hosts and runs `eng/pack.sh --host` on each native test
+runner. It never uploads runtime artifacts.
+
 Before publication, review redistribution terms and notices for every host,
 verify that the corresponding source includes all required build scripts,
 and provide the verified sources alongside the binaries on the distribution
@@ -42,7 +45,10 @@ After the checks above, use an annotated `jre-v<version>` tag on the reviewed
 commit. The version must match `jre.json`. Pushing that tag triggers
 [release-jre](.github/workflows/release-jre.yml). Manual dispatch also
 requires the matching tag. Configure the repository's `release` environment
-to allow these tags and provide `NUGET_API_KEY`.
+to allow these tags, require redistribution approval and provide `NUGET_API_KEY`.
+The first approval allows transferring the JREs and sources through GitHub
+Actions artifacts. Anyone who can read the repository and sign in may download
+those artifacts. The publish job also uses this protected environment.
 
 The workflow verifies the packages on Linux, Windows and macOS, then uses the
 same artifacts for publication. The GitHub Release includes one `.nupkg` per
