@@ -28,7 +28,7 @@ jobs:
           eng/pack.sh --sources
           python3 eng/release.py
           python3 tests/jre-release.py
-      # Only the release workflow transfers package bytes between jobs, after approval.
+      # Only the release workflow transfers package bytes between jobs.
       - uses: actions/upload-artifact@v4
         if: inputs.release && startsWith(github.ref, 'refs/tags/jre-v')
         with:

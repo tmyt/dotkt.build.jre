@@ -48,11 +48,10 @@ Windows and macOS. The runtime test uses an isolated package cache.
 After the checks above, use an annotated `jre-v<version>` tag on the reviewed
 commit. The version must match `jre.json`. Pushing that tag triggers
 [release-jre](.github/workflows/release-jre.yml). Manual dispatch also
-requires the matching tag. Configure the repository's `release` environment
-to allow these tags, require redistribution approval and provide `NUGET_API_KEY`.
-The first approval allows transferring the JREs and sources through GitHub
-Actions artifacts. Anyone who can read the repository and sign in may download
-those artifacts. The publish job also uses this protected environment.
+requires the matching tag. The publish job uses the `release` environment,
+restricted to `jre-v*` tags, and the `NUGET_API_KEY` Actions secret.
+The workflow transfers JREs and sources through GitHub Actions artifacts.
+Anyone who can read the repository and sign in may download those artifacts.
 
 The workflow verifies the packages on Linux, Windows and macOS, then uses the
 same artifacts for publication. The GitHub Release includes one `.nupkg` per

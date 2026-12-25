@@ -76,7 +76,7 @@ def check_inputs(manifest, directory, commit):
 
 
 def check_tag(tag, commit):
-    # Resolve the annotated tag again after verification and any environment approval.
+    # Resolve the annotated tag again after verification.
     ref = f"refs/tags/{tag}^{{}}"
     remote = subprocess.check_output(["git", "ls-remote", "--tags", "origin", ref], text=True)
     if remote.split() != [commit, ref]:
