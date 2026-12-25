@@ -1,7 +1,7 @@
 # Maintaining the private build JRE
 
 This package family follows Eclipse Temurin 21 independently of the five
-DotKt packages. Use Bash, curl, jq, tar, unzip and the .NET 10 SDK on Linux.
+DotKt packages. Use Bash, curl, jq, tar, Python 3.11+ and the .NET 10 SDK on Linux.
 Run these commands at the repository root.
 
 ```sh

@@ -60,7 +60,13 @@ for rid in "$@"; do
   archive="$(fetch "$entry")"
   stage="$(mktemp -d "$work/host.XXXXXX")"
   case "$archive" in
-    *.zip) unzip -q "$archive" -d "$stage" ;;
+    *.zip)
+      if [[ "${OSTYPE:-}" == msys* ]]; then
+        python -m zipfile -e "$archive" "$stage"
+      else
+        python3 -m zipfile -e "$archive" "$stage"
+      fi
+      ;;
     *.tar.gz) tar -xzf "$archive" -C "$stage" ;;
     *) echo "Unknown archive type: $archive" >&2; exit 1 ;;
   esac
