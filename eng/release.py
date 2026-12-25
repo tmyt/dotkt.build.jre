@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -27,12 +28,20 @@ def check_runtime(package, rid, entry):
         if not package.getinfo(f"jre/{path}").file_size:
             raise ValueError(f"Empty runtime file for {rid}: {path}")
     expected = f'JAVA_RUNTIME_VERSION="{entry["openjdkVersion"]}"'
-    if expected not in package.read("jre/release").decode().splitlines():
+    lines = package.read("jre/release").decode().splitlines()
+    if expected not in lines:
         raise ValueError(f"Unexpected Java version for {rid}")
+    if 'BUILD_SOURCE_REPO="https://github.com/adoptium/temurin-build.git"' not in lines:
+        raise ValueError(f"Unexpected build source repository for {rid}")
+    commits = [m[1] for line in lines if (m := re.fullmatch(r'BUILD_SOURCE="git:([0-9a-f]{40})"', line))]
+    if len(commits) != 1:
+        raise ValueError(f"Missing or ambiguous build source commit for {rid}")
+    return commits[0]
 
 
 def check_inputs(manifest, directory, commit):
     version = manifest["version"]
+    revisions = set()
     packages = []
     sources = []
     platforms = manifest["platforms"]
@@ -47,13 +56,20 @@ def check_inputs(manifest, directory, commit):
                     or metadata.find("{*}repository").get("commit") != commit
                     or json.loads(package.read("jre.json")) != manifest):
                 raise ValueError(f"Incorrect package identity or provenance for {path}")
-            check_runtime(package, rid, platforms[rid])
+            revisions.add(check_runtime(package, rid, platforms[rid]))
         packages.append(path)
-    for release in sorted({entry["releaseName"] for entry in platforms.values()}):
-        source = manifest["sources"][release]
+    scripts = json.loads((HERE / "build-sources.json").read_text())
+    if revisions != set(scripts):
+        raise ValueError(f"Check eng/build-sources.json against BUILD_SOURCE: {revisions ^ set(scripts)}")
+    releases = sorted({entry["releaseName"] for entry in platforms.values()})
+    archives = {r: manifest["sources"][r] for r in releases}
+    for revision, entry in scripts.items():
+        if entry["archiveName"] != f"temurin-build-{revision}.tar.gz" or not entry["url"].endswith("/" + revision):
+            raise ValueError(f"Incorrect build source for {revision}")
+    for key, source in (archives | scripts).items():
         path = directory / "sources" / source["archiveName"]
         if path.parent != directory / "sources" or not path.name.endswith(".tar.gz") or digest(path) != source["sha256"]:
-            raise ValueError(f"Incorrect source archive for {release}")
+            raise ValueError(f"Incorrect source archive for {key}")
         sources.append(path)
     return packages, sources
 
@@ -88,7 +104,7 @@ def publish(version, commit, packages, sources):
     if subprocess.run(["gh", "release", "view", tag], stdout=subprocess.DEVNULL).returncode:
         subprocess.run(["gh", "release", "create", tag, "--verify-tag",
                         "--title", f"DotKt.Build.Jre {version}",
-                        "--notes", "Host JRE packages for kotc and their corresponding Eclipse Temurin sources.",
+                        "--notes", "Host JRE packages for kotc and their corresponding Eclipse Temurin sources and build scripts.",
                         *assets], check=True)
 
     # A retry after a partial feed push must use the exact bytes attached to the release.

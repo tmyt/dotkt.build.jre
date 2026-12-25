@@ -39,6 +39,10 @@ if [[ "$*" == --sources ]]; then
     source_archive="$(fetch "$(jq -ce --arg name "$release" '.sources[$name]' jre.json)")"
     cp "$source_archive" "$output/sources/"
   done
+  for revision in $(jq -r 'keys[]' build-sources.json); do
+    scripts="$(fetch "$(jq -ce --arg rev "$revision" '.[$rev]' build-sources.json)")"
+    cp "$scripts" "$output/sources/"
+  done
   exit 0
 fi
 

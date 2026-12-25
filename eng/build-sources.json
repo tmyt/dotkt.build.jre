@@ -1,0 +1,12 @@
+{
+  "8d9fd6fa96e5066571a13823b07c2934e5958d8b": {
+    "archiveName": "temurin-build-8d9fd6fa96e5066571a13823b07c2934e5958d8b.tar.gz",
+    "url": "https://codeload.github.com/adoptium/temurin-build/tar.gz/8d9fd6fa96e5066571a13823b07c2934e5958d8b",
+    "sha256": "0c9489a96b3c58c463327af7b33c147f2855da79a032ccad7aca2b9f377e5eea"
+  },
+  "e6ba7dec3d07654074559310376a3ae89da5f4ac": {
+    "archiveName": "temurin-build-e6ba7dec3d07654074559310376a3ae89da5f4ac.tar.gz",
+    "url": "https://codeload.github.com/adoptium/temurin-build/tar.gz/e6ba7dec3d07654074559310376a3ae89da5f4ac",
+    "sha256": "b1340378b9ed62b32acfacd012dd069ec2b9d940fc39d3c73f32142d64e89713"
+  }
+}

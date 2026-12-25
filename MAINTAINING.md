@@ -20,6 +20,10 @@ the revision advances. Use `update-jre.sh --bump-revision` for packaging fixes.
 With no arguments the packer builds all hosts into
 `build/jre/<version>/packages`. The source step stages the matching Temurin
 source archives in the sibling `sources` directory. Neither step publishes.
+Check `BUILD_SOURCE` in each runtime's `release` file when updating Temurin.
+Keep one entry in `eng/build-sources.json` per distinct temurin-build commit,
+including its source archive URL and SHA-256. Check the archive for its build
+scripts, LICENSE and NOTICE. The release checks require the exact set.
 Normal CI checks all hosts and runs `eng/pack.sh --host` on each native test
 runner. It never uploads runtime artifacts.
 
@@ -53,8 +57,8 @@ those artifacts. The publish job also uses this protected environment.
 The workflow verifies the packages on Linux, Windows and macOS, then uses the
 same artifacts for publication. The GitHub Release includes one `.nupkg` per
 host and the original `.tar.gz` for each distinct Temurin release in use.
-After checking the attached files,
-the job pushes only the JRE packages to
+Each distinct temurin-build revision also has its own source archive.
+After checking the attached files, the job pushes only the JRE packages to
 `https://dotkt.utatane.dev/nuget/index.json`.
 
 For a local preflight, run `python3 eng/release.py`

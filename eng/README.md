@@ -14,3 +14,5 @@ The [DotKt.Build.Jre GitHub Releases](https://github.com/tmyt/dotkt.build.jre/re
 the corresponding source archives alongside the host packages. Select the
 `jre-v<package version>` release and the archive matching your host's
 `releaseName` in `jre.json`.
+The corresponding build scripts are in `temurin-build-<commit>.tar.gz`.
+Use the commit after `git:` in the `BUILD_SOURCE` field of `jre/release`.

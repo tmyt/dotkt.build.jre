@@ -27,9 +27,17 @@ class ReleaseTest(unittest.TestCase):
     def test_provenance(self):
         hosts = self.manifest["platforms"]
         self.assertEqual(len(self.packages), len(hosts))
-        self.assertEqual(len(self.sources), len({p["releaseName"] for p in hosts.values()}))
+        scripts = json.loads((release.HERE / "build-sources.json").read_text())
+        expected = {f"temurin-build-{sha}.tar.gz" for sha in scripts}
+        expected.update(self.manifest["sources"][p["releaseName"]]["archiveName"] for p in hosts.values())
+        self.assertEqual({source.name for source in self.sources}, expected)
         with self.assertRaises(ValueError):
             release.check_inputs(self.manifest, self.directory, "wrong-commit")
+
+    def test_missing_build_sources(self):
+        with patch.object(Path, "read_text", return_value="{}"):
+            with self.assertRaisesRegex(ValueError, "BUILD_SOURCE"):
+                release.check_inputs(self.manifest, self.directory, self.commit)
 
     def test_incomplete_host_set(self):
         hosts = dict(self.manifest["platforms"])
