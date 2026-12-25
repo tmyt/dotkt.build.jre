@@ -64,7 +64,8 @@ def check_inputs(manifest, directory, commit):
     releases = sorted({entry["releaseName"] for entry in platforms.values()})
     archives = {r: manifest["sources"][r] for r in releases}
     for revision, entry in scripts.items():
-        if entry["archiveName"] != f"temurin-build-{revision}.tar.gz" or not entry["url"].endswith("/" + revision):
+        url = f"https://codeload.github.com/adoptium/temurin-build/tar.gz/{revision}"
+        if entry["archiveName"] != f"temurin-build-{revision}.tar.gz" or entry["url"] != url:
             raise ValueError(f"Incorrect build source for {revision}")
     for key, source in (archives | scripts).items():
         path = directory / "sources" / source["archiveName"]

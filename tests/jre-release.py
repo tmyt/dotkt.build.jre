@@ -34,10 +34,18 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.check_inputs(self.manifest, self.directory, "wrong-commit")
 
-    def test_missing_build_sources(self):
-        with patch.object(Path, "read_text", return_value="{}"):
-            with self.assertRaisesRegex(ValueError, "BUILD_SOURCE"):
-                release.check_inputs(self.manifest, self.directory, self.commit)
+    def test_build_source_pins(self):
+        pins = json.loads((release.HERE / "build-sources.json").read_text())
+        revision = next(iter(pins))
+        wrong = dict(pins[revision], url=f"https://example.org/{revision}")
+        for case, changed, message in [
+            ("missing", {k: v for k, v in pins.items() if k != revision}, "BUILD_SOURCE"),
+            ("unused", pins | {"unused": {}}, "BUILD_SOURCE"),
+            ("repository", pins | {revision: wrong}, "Incorrect build source"),
+        ]:
+            with self.subTest(case=case), patch.object(Path, "read_text", return_value=json.dumps(changed)):
+                with self.assertRaisesRegex(ValueError, message):
+                    release.check_inputs(self.manifest, self.directory, self.commit)
 
     def test_incomplete_host_set(self):
         hosts = dict(self.manifest["platforms"])

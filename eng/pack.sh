@@ -35,14 +35,12 @@ fetch() {
 
 if [[ "$*" == --sources ]]; then
   mkdir -p "$output/sources"
-  for release in $(jq -r '[.platforms[].releaseName] | unique[]' jre.json); do
-    source_archive="$(fetch "$(jq -ce --arg name "$release" '.sources[$name]' jre.json)")"
+  releases="$(jq -ce '([.platforms[].releaseName] | unique[]) as $name | .sources[$name]' jre.json)"
+  scripts="$(jq -ce '.[]' build-sources.json)"
+  while IFS= read -r entry; do
+    source_archive="$(fetch "$entry")"
     cp "$source_archive" "$output/sources/"
-  done
-  for revision in $(jq -r 'keys[]' build-sources.json); do
-    scripts="$(fetch "$(jq -ce --arg rev "$revision" '.[$rev]' build-sources.json)")"
-    cp "$scripts" "$output/sources/"
-  done
+  done <<<"$releases"$'\n'"$scripts"
   exit 0
 fi
 
