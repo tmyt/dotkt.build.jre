@@ -2,9 +2,9 @@
   "featureVersion": 21,
   "vendor": "eclipse",
   "jvmImpl": "hotspot",
-  "version": "21.0.13.10200",
+  "version": "21.0.13.10201",
   "jreReleaseName": "jdk-21.0.13.1+2",
-  "packageRevision": 0,
+  "packageRevision": 1,
   "platforms": {
     "win-x64": {
       "os": "windows",
