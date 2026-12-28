@@ -61,14 +61,60 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(KeyError, "java.exe"):
                 release.check_runtime(package, "win-arm64", self.manifest["platforms"]["win-arm64"])
 
-    def simulate(self, *, existing=False, error=None):
+    def simulate(self, *, existing=False, published=(), error=None):
         assets = self.packages + self.sources
-        commands, pushes, downloads, verified = [], [], [], []
+        pending = [package for package in self.packages if package not in published]
+        urls = {package: ("https://api.nuget.org/v3-flatcontainer/"
+                          f"dotkt.build.jre.{host}/{self.version}/{package.name.lower()}")
+                for host, package in zip(sorted(self.manifest["platforms"]), self.packages)}
+        commands, pushes, probes, downloads, verified = [], [], [], [], []
+        certificate_url = "https://api.nuget.org/v3-index/repository-signatures/5.0.0/index.json"
+        fingerprints, fingerprint_requests = ("a1" * 32, "c3" * 32), []
+        downloaded = None
 
         def output(args, **kwargs):
+            nonlocal downloaded
             if args[0] == "git":
-                commit = "other" if error == "moved" else self.commit
+                moved = error == "moved" or (error == "moved-after-probe" and probes == self.packages)
+                commit = "other" if moved else self.commit
                 return f"{commit}\trefs/tags/{self.tag}^{{}}\n"
+            if args[0] == "curl":
+                if args[-1] == certificate_url:
+                    self.assertFalse(probes)
+                    self.assertFalse(pushes)
+                    self.assertFalse(fingerprint_requests)
+                    fingerprint_requests.append(args[-1])
+                    certificates = [] if error == "empty-certificate-index" else [
+                        {"fingerprints": {"2.16.840.1.101.3.4.2.1": fingerprint}}
+                        for fingerprint in fingerprints
+                    ]
+                    return json.dumps({"signingCertificates": certificates})
+                self.assertEqual(args[-5:-2], ["--write-out", "%{http_code}", "-o"])
+                if "--retry" in args:
+                    self.assertEqual(pushes, pending)
+                    self.assertIn("--fail", args)
+                    self.assertIn("--retry-all-errors", args)
+                    self.assertGreater(int(args[args.index("--retry") + 1]), 0)
+                    self.assertIn("--retry-max-time", args)
+                    package = pending[len(downloads)]
+                    downloads.append(package)
+                    self.assertEqual(args[-1], urls[package])
+                    if error == "missing":
+                        raise subprocess.CalledProcessError(22, args)
+                else:
+                    self.assertFalse(pushes)
+                    package = self.packages[len(probes)]
+                    probes.append(package)
+                    self.assertEqual(args[-1], urls[package])
+                    if error == "http-error":
+                        return "503"
+                    if error == "transport-error":
+                        raise subprocess.CalledProcessError(28, args)
+                    if package not in published:
+                        return "404"
+                Path(args[-2]).write_bytes(b"repository-signed bytes")
+                downloaded = package
+                return "200"
             return json.dumps({"isDraft": error == "draft"})
 
         def run(args, **kwargs):
@@ -86,39 +132,34 @@ class ReleaseTest(unittest.TestCase):
                         target.symlink_to(asset)
             if args[:3] == ["dotnet", "nuget", "push"]:
                 self.assertEqual(args[4:], ["--source", "https://api.nuget.org/v3/index.json",
-                                            "--api-key", "dummy", "--skip-duplicate"])
+                                            "--api-key", "dummy"])
+                self.assertEqual(probes, self.packages)
                 self.assertFalse(downloads)
                 pushes.append(args[3])
                 if error == "push" and len(pushes) == 2:
                     return subprocess.CompletedProcess(args, 1)
-            if args[0] == "curl":
-                self.assertEqual(pushes, self.packages)
-                self.assertIn("--retry-all-errors", args)
-                self.assertGreater(int(args[args.index("--retry") + 1]), 0)
-                self.assertIn("--retry-max-time", args)
-                downloads.append(args[-1])
-                self.assertTrue(kwargs["check"])
-                if error == "missing":
-                    raise subprocess.CalledProcessError(22, args)
-                Path(args[-2]).write_bytes(b"repository-signed bytes")
             if args[:3] == ["dotnet", "nuget", "verify"]:
-                self.assertEqual(args[3:-1], ["--all", "--force-english-output"])
-                self.assertTrue(kwargs["check"])
+                self.assertEqual(args[3:-1], ["--all", "--force-english-output",
+                                              "--certificate-fingerprint", fingerprints[0],
+                                              "--certificate-fingerprint", fingerprints[1]])
                 self.assertEqual(Path(args[-1]).read_bytes(), b"repository-signed bytes")
-                self.assertEqual(len(downloads), len(verified) + 1)
                 if error == "invalid-signature":
-                    raise subprocess.CalledProcessError(1, args)
-                package = self.packages[len(verified)]
-                verified.append(package)
-                with package.open("rb") as stream:
+                    return subprocess.CompletedProcess(args, 1, "NU3004: The package is not signed.")
+                if error == "foreign-certificate":
+                    return subprocess.CompletedProcess(args, 1, "NU3034: No matching signing certificate.")
+                verified.append(downloaded)
+                with downloaded.open("rb") as stream:
                     digest = hashlib.file_digest(stream, "sha512").digest()
                 if error == "conflict":
                     digest = hashlib.sha512(b"different version contents").digest()
                 content_hash = base64.b64encode(digest).decode("ascii")
                 signature = "Author" if error == "author-only" else "Repository"
+                if error == "author-and-repository":
+                    signature = "Author\nSignature type: Repository"
                 suffix = " (different)" if error == "partial-hash" else ""
                 return subprocess.CompletedProcess(
-                    args, 0, f"  Signature type: {signature}\n  Content hash: {content_hash}{suffix}\n")
+                    args, 0, f"Content hash: {content_hash}{suffix}\n"
+                             f"\nSignature type: {signature}\n  SHA256 hash: {fingerprints[1].upper()}\n")
             return subprocess.CompletedProcess(args, 0)
 
         ref = "refs/tags/" + self.tag
@@ -133,17 +174,33 @@ class ReleaseTest(unittest.TestCase):
                 exception = {
                     "push": RuntimeError,
                     "missing": subprocess.CalledProcessError,
-                    "invalid-signature": subprocess.CalledProcessError,
+                    "transport-error": subprocess.CalledProcessError,
                 }.get(error, ValueError)
                 with self.assertRaises(exception) as failure:
                     release.publish(self.version, self.commit, self.packages, self.sources)
                 self.assertNotIn("dummy", str(failure.exception))
-                feed_errors = ("conflict", "missing", "invalid-signature", "author-only", "partial-hash")
-                count = 2 if error == "push" else len(self.packages) if error in feed_errors else 0
-                self.assertEqual(pushes, self.packages[:count])
-                self.assertEqual(len(downloads), int(error in feed_errors))
+                post_push_errors = ("missing", "invalid-signature", "author-only",
+                                    "author-and-repository", "partial-hash")
+                count = 2 if error == "push" else len(pending) if error in post_push_errors else 0
+                self.assertEqual(pushes, pending[:count])
+                self.assertEqual(downloads, pending[:int(error in post_push_errors)])
+                if error == "conflict":
+                    self.assertEqual(probes, self.packages)
+                    self.assertIn(f"Public feed differs from the release for {published[-1].name}",
+                                  str(failure.exception))
+                if error == "invalid-signature":
+                    self.assertIn(pending[0].name, str(failure.exception))
+                    self.assertIn("NU3004: The package is not signed.", str(failure.exception))
+                if error == "foreign-certificate":
+                    self.assertIn("NU3034: No matching signing certificate.", str(failure.exception))
+                    self.assertEqual(probes, self.packages)
+                if error == "empty-certificate-index":
+                    self.assertIn("Invalid NuGet.org repository signing certificate fingerprints", str(failure.exception))
+                    self.assertFalse(probes)
                 if error in ("key", "main-tag", "branch", "moved"):
                     self.assertFalse(commands)
+                if error in ("key", "main-tag", "branch", "moved", "draft", "source", "asset"):
+                    self.assertFalse(probes)
                 return
             release.publish(self.version, self.commit, self.packages, self.sources)
         creates = [c for c in commands if c[:3] == ["gh", "release", "create"]]
@@ -151,20 +208,27 @@ class ReleaseTest(unittest.TestCase):
         if creates:
             self.assertIn("--verify-tag", creates[0])
             self.assertEqual(creates[0][-len(assets):], assets)
-        self.assertEqual(pushes, self.packages)
-        self.assertEqual(downloads, [
-            f"https://api.nuget.org/v3-flatcontainer/dotkt.build.jre.{host}/{self.version}/{package.name.lower()}"
-            for host, package in zip(sorted(self.manifest["platforms"]), self.packages)
-        ])
-        self.assertEqual(verified, self.packages)
+        self.assertEqual(probes, self.packages)
+        self.assertEqual(pushes, pending)
+        self.assertEqual(downloads, pending)
+        self.assertEqual(verified, list(published) + pending)
+        self.assertEqual(fingerprint_requests, [certificate_url])
 
     def test_release_and_retry(self):
         self.simulate()
-        self.simulate(existing=True)
+        self.simulate(existing=True, published=self.packages[:2])
+        self.simulate(existing=True, published=self.packages)
+
+    def test_existing_conflict_stops_before_any_push(self):
+        self.simulate(existing=True, published=self.packages[-1:], error="conflict")
+
+    def test_unexpected_repository_certificate_stops_before_any_push(self):
+        self.simulate(existing=True, published=self.packages[-1:], error="foreign-certificate")
 
     def test_fail_closed(self):
-        for case in ("branch", "main-tag", "key", "moved", "draft", "source", "asset", "push",
-                     "missing", "invalid-signature", "author-only", "conflict", "partial-hash"):
+        for case in ("branch", "main-tag", "key", "moved", "moved-after-probe", "draft", "source",
+                     "asset", "http-error", "transport-error", "push", "missing", "invalid-signature",
+                     "empty-certificate-index", "author-only", "author-and-repository", "partial-hash"):
             with self.subTest(case=case):
                 self.simulate(existing=True, error=case)
 

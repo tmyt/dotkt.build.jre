@@ -72,30 +72,37 @@ The workflow verifies the packages on Linux, Windows and macOS, then uses the
 same artifacts for publication. The GitHub Release includes one `.nupkg` per
 host and the original `.tar.gz` for each distinct Temurin release in use.
 Each distinct temurin-build revision also has its own source archive.
-After checking the attached files, the job pushes only the JRE packages to
-`https://api.nuget.org/v3/index.json`.
+After checking the attached files byte for byte, the job checks all target
+versions on NuGet.org. A mismatch stops the release before any NuGet push.
+The job pushes only missing JRE packages to `https://api.nuget.org/v3/index.json`;
+if a version appears between the check and the push, the duplicate fails
+the job.
 
 For a local preflight, run `python3 eng/release.py`
 (Python 3.11+) after packing the runtimes and sources at the same commit.
 This checks the manifest, package identities, commit and source hashes.
 
 If the feed push stops partway through, rerun the failed publish job within
-the 30-day release artifact retention window. The job checks the release files
-byte for byte and skips duplicate NuGet versions. A fresh build can change
-package bytes. Investigate any mismatch or incomplete draft before retrying.
-Keep the GitHub Release intact after any feed push. Do not overwrite published files.
+the 30-day release artifact retention window. Existing NuGet versions are
+left intact if they match the release. A fresh build can change package
+bytes. Investigate any mismatch or incomplete draft before retrying. Keep
+the GitHub Release intact after any feed push. Do not overwrite published files.
 
-Once all pushes finish, the job downloads each public NuGet.org package,
+Once all pushes finish, the job checks each newly published package,
 retrying while the feed indexes it. NuGet.org adds its repository signature,
-so the download is not byte-identical to the GitHub Release asset. For every
-package, including duplicates, the job verifies the repository signature and
-compares its reported content hash to the SHA-512 of the original package.
+so the download is not byte-identical to the GitHub Release asset. For both
+existing and newly published packages, the job verifies the repository signature
+against NuGet.org's published signing certificates and compares the reported
+content hash to the SHA-512 of the original package.
 
 Before reporting a release complete, confirm the tag commit, successful jobs,
 all GitHub Release assets and all public feed checks. Smoke-test both templates
 with `--use-bundled-jre` in empty package caches and no system Java. Restore
-the JRE exclusively from NuGet.org. Before the first NuGet.org-enabled SDK is
-public, supply the candidate DotKt packages from a separate feed containing
-only the five DotKt packages. Once available, use public packages throughout.
-Check that `obj/project.assets.json` resolves the host JRE to the published
-version. Build with `--no-restore` and run the outputs.
+the JRE exclusively from NuGet.org. If `NuGet.Config` maps `DotKt.*` to the old
+feed, that mapping takes precedence over a NuGet.org wildcard. Move the mapping
+to NuGet.org for new DotKt releases, or map only `DotKt.Build.Jre.*` to NuGet.org
+when restoring legacy or candidate DotKt packages from another feed. If the
+candidate DotKt packages are not public yet, supply them from a separate feed
+containing only those five packages. Once available, use public packages
+throughout. Check that `obj/project.assets.json` resolves the host JRE to the
+published version. Build with `--no-restore` and run the outputs.

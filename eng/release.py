@@ -14,6 +14,8 @@ from zipfile import ZipFile
 HERE = Path(__file__).resolve().parent
 FEED = "https://api.nuget.org/v3/index.json"
 FLAT_CONTAINER = "https://api.nuget.org/v3-flatcontainer"
+REPOSITORY_SIGNATURES = "https://api.nuget.org/v3-index/repository-signatures/5.0.0/index.json"
+SHA256_OID = "2.16.840.1.101.3.4.2.1"
 
 
 def digest(path):
@@ -85,26 +87,49 @@ def check_tag(tag, commit):
         raise ValueError(f"Expected annotated tag {tag} pointing at {commit}")
 
 
-def check_feed(package, version, directory):
-    # NuGet.org signs packages. Its verified content hash covers the original bytes,
-    # unlike a digest of the signed download. Check it even after --skip-duplicate.
+def signing_fingerprints():
+    data = subprocess.check_output(
+        ["curl", "-fsS", "--max-time", "30", REPOSITORY_SIGNATURES], text=True)
+    certificates = json.loads(data)["signingCertificates"]
+    fingerprints = {cert["fingerprints"][SHA256_OID] for cert in certificates}
+    if not fingerprints or any(not re.fullmatch(r"[0-9a-f]{64}", thumbprint) for thumbprint in fingerprints):
+        raise ValueError("Invalid NuGet.org repository signing certificate fingerprints")
+    return fingerprints
+
+
+def check_feed(package, version, directory, fingerprints, *, wait_for_index=False):
     name = package.name.removesuffix(f".{version}.nupkg").lower()
     url = f"{FLAT_CONTAINER}/{name}/{version}/{package.name.lower()}"
     downloaded = directory / "feed.nupkg"
-    # --retry-all-errors includes the 404 while the new version is being indexed.
-    subprocess.run(["curl", "-fsSL", "--retry", "60", "--retry-all-errors",
-                    "--retry-delay", "15", "--retry-max-time", "900", "--max-time", "180",
-                    "-o", downloaded, url], check=True)
-    result = subprocess.run(["dotnet", "nuget", "verify", "--all",
-                             "--force-english-output", downloaded],
-                            check=True, stdout=subprocess.PIPE, text=True)
-    lines = {line.lstrip() for line in result.stdout.splitlines()}
-    if "Signature type: Repository" not in lines:
-        raise ValueError(f"Missing repository signature for {package.name}")
+    args = ["curl", "-sSL", "--max-time", "180"]
+    if wait_for_index:
+        # --fail and --retry-all-errors together retry 404s while indexing.
+        args += ["--fail", "--retry", "60", "--retry-all-errors",
+                 "--retry-delay", "15", "--retry-max-time", "900"]
+    status = subprocess.check_output(
+        [*args, "--write-out", "%{http_code}", "-o", downloaded, url], text=True)
+    if status == "404" and not wait_for_index:
+        return False
+    if status != "200":
+        raise ValueError(f"Unexpected NuGet.org HTTP status {status} for {package.name}")
+
+    # NuGet.org signs the package. The verified content hash covers the
+    # original bytes, unlike a digest of the signed download.
+    verify = ["dotnet", "nuget", "verify", "--all", "--force-english-output"]
+    for fingerprint in sorted(fingerprints):
+        verify += ["--certificate-fingerprint", fingerprint]
+    result = subprocess.run([*verify, downloaded], stdout=subprocess.PIPE, text=True)
+    if result.returncode:
+        raise ValueError(f"NuGet signature verification failed for {package.name} "
+                         f"(exit {result.returncode}):\n{result.stdout}")
+    lines = [line.lstrip() for line in result.stdout.splitlines()]
+    if [line for line in lines if line.startswith("Signature type:")] != ["Signature type: Repository"]:
+        raise ValueError(f"Expected only a repository signature for {package.name}")
     with package.open("rb") as stream:
         content_hash = base64.b64encode(hashlib.file_digest(stream, "sha512").digest()).decode("ascii")
     if f"Content hash: {content_hash}" not in lines:
         raise ValueError(f"Public feed differs from the release for {package.name}")
+    return True
 
 
 def publish(version, commit, packages, sources):
@@ -129,15 +154,18 @@ def publish(version, commit, packages, sources):
         for asset in assets:
             if digest(Path(tmp) / asset.name) != digest(asset):
                 raise ValueError(f"Release asset differs from the tested file: {asset.name}")
+        fingerprints = signing_fingerprints()
+        pending = [package for package in packages if not check_feed(package, version, Path(tmp), fingerprints)]
         check_tag(tag, commit)
-        for package in packages:
+        for package in pending:
+            # A version published since preflight must fail the push.
             # Do not include the API key in a CalledProcessError traceback.
             result = subprocess.run(["dotnet", "nuget", "push", package, "--source", FEED,
-                                     "--api-key", os.environ["NUGET_API_KEY"], "--skip-duplicate"])
+                                     "--api-key", os.environ["NUGET_API_KEY"]])
             if result.returncode:
                 raise RuntimeError(f"NuGet push failed for {package.name}")
-        for package in packages:
-            check_feed(package, version, Path(tmp))
+        for package in pending:
+            check_feed(package, version, Path(tmp), fingerprints, wait_for_index=True)
 
 
 def main():

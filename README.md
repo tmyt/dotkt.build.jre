@@ -10,8 +10,11 @@ or `dotnet new dotkt-mpp`. In an existing DotKt project, set
 `DotKtUseBundledJre` to `true`. A nonempty `DotKtJavaHome` takes precedence.
 The DotKt SDK selects `DotKt.Build.Jre.<host-rid>` and tracks stable 21.x
 releases. New JRE releases are published to
-[NuGet.org](https://www.nuget.org/packages?q=DotKt.Build.Jre). Use a DotKt SDK
-configured for NuGet.org to restore those releases. Run
+[NuGet.org](https://www.nuget.org/packages?q=DotKt.Build.Jre). Your
+`NuGet.Config` determines where to restore them from. If it maps `DotKt.*` to
+the old feed, move that mapping to NuGet.org for new releases. To keep
+restoring legacy DotKt packages from the old feed, add the more specific
+`DotKt.Build.Jre.*` mapping to NuGet.org instead. Run
 `dotnet restore --force-evaluate` outside locked mode to refresh the resolved
 version. Keep a separate lock file for each build host RID.
 
