@@ -1,4 +1,6 @@
 """Exercise release selection and ordering without credentials or network access."""
+import base64
+import hashlib
 import io
 import json
 import os
@@ -61,7 +63,7 @@ class ReleaseTest(unittest.TestCase):
 
     def simulate(self, *, existing=False, error=None):
         assets = self.packages + self.sources
-        commands, pushes, downloads = [], [], []
+        commands, pushes, downloads, verified = [], [], [], []
 
         def output(args, **kwargs):
             if args[0] == "git":
@@ -77,24 +79,46 @@ class ReleaseTest(unittest.TestCase):
                 directory = Path(args[-1])
                 for asset in assets:
                     target = directory / asset.name
-                    if error == "source" and asset == self.sources[-1]:
+                    if ((error == "source" and asset == self.sources[-1])
+                            or (error == "asset" and asset == self.packages[-1])):
                         target.write_bytes(b"truncated")
                     else:
                         target.symlink_to(asset)
-            if args[0] == "dotnet":
-                self.assertEqual(args[1:3], ["nuget", "push"])
-                self.assertEqual(args[5], "https://dotkt.utatane.dev/nuget/index.json")
+            if args[:3] == ["dotnet", "nuget", "push"]:
+                self.assertEqual(args[4:], ["--source", "https://api.nuget.org/v3/index.json",
+                                            "--api-key", "dummy", "--skip-duplicate"])
+                self.assertFalse(downloads)
                 pushes.append(args[3])
                 if error == "push" and len(pushes) == 2:
                     return subprocess.CompletedProcess(args, 1)
             if args[0] == "curl":
+                self.assertEqual(pushes, self.packages)
+                self.assertIn("--retry-all-errors", args)
+                self.assertGreater(int(args[args.index("--retry") + 1]), 0)
+                self.assertIn("--retry-max-time", args)
                 downloads.append(args[-1])
-                target = Path(args[-2])
-                target.unlink(missing_ok=True)
+                self.assertTrue(kwargs["check"])
+                if error == "missing":
+                    raise subprocess.CalledProcessError(22, args)
+                Path(args[-2]).write_bytes(b"repository-signed bytes")
+            if args[:3] == ["dotnet", "nuget", "verify"]:
+                self.assertEqual(args[3:-1], ["--all", "--force-english-output"])
+                self.assertTrue(kwargs["check"])
+                self.assertEqual(Path(args[-1]).read_bytes(), b"repository-signed bytes")
+                self.assertEqual(len(downloads), len(verified) + 1)
+                if error == "invalid-signature":
+                    raise subprocess.CalledProcessError(1, args)
+                package = self.packages[len(verified)]
+                verified.append(package)
+                with package.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha512").digest()
                 if error == "conflict":
-                    target.write_bytes(b"different version contents")
-                else:
-                    target.symlink_to(pushes[-1])
+                    digest = hashlib.sha512(b"different version contents").digest()
+                content_hash = base64.b64encode(digest).decode("ascii")
+                signature = "Author" if error == "author-only" else "Repository"
+                suffix = " (different)" if error == "partial-hash" else ""
+                return subprocess.CompletedProcess(
+                    args, 0, f"  Signature type: {signature}\n  Content hash: {content_hash}{suffix}\n")
             return subprocess.CompletedProcess(args, 0)
 
         ref = "refs/tags/" + self.tag
@@ -106,10 +130,18 @@ class ReleaseTest(unittest.TestCase):
         with patch.dict(os.environ, GITHUB_REF=ref, NUGET_API_KEY=key), \
                 patch.object(subprocess, "run", run), patch.object(subprocess, "check_output", output):
             if error:
-                with self.assertRaises(RuntimeError if error == "push" else ValueError):
+                exception = {
+                    "push": RuntimeError,
+                    "missing": subprocess.CalledProcessError,
+                    "invalid-signature": subprocess.CalledProcessError,
+                }.get(error, ValueError)
+                with self.assertRaises(exception) as failure:
                     release.publish(self.version, self.commit, self.packages, self.sources)
-                count = {"push": 2, "conflict": 1}.get(error, 0)
+                self.assertNotIn("dummy", str(failure.exception))
+                feed_errors = ("conflict", "missing", "invalid-signature", "author-only", "partial-hash")
+                count = 2 if error == "push" else len(self.packages) if error in feed_errors else 0
                 self.assertEqual(pushes, self.packages[:count])
+                self.assertEqual(len(downloads), int(error in feed_errors))
                 if error in ("key", "main-tag", "branch", "moved"):
                     self.assertFalse(commands)
                 return
@@ -121,16 +153,18 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(creates[0][-len(assets):], assets)
         self.assertEqual(pushes, self.packages)
         self.assertEqual(downloads, [
-            f"https://dotkt.utatane.dev/nuget/flat/dotkt.build.jre.{host}/{self.version}/{package.name.lower()}"
+            f"https://api.nuget.org/v3-flatcontainer/dotkt.build.jre.{host}/{self.version}/{package.name.lower()}"
             for host, package in zip(sorted(self.manifest["platforms"]), self.packages)
         ])
+        self.assertEqual(verified, self.packages)
 
     def test_release_and_retry(self):
         self.simulate()
         self.simulate(existing=True)
 
     def test_fail_closed(self):
-        for case in ("branch", "main-tag", "key", "moved", "draft", "source", "push", "conflict"):
+        for case in ("branch", "main-tag", "key", "moved", "draft", "source", "asset", "push",
+                     "missing", "invalid-signature", "author-only", "conflict", "partial-hash"):
             with self.subTest(case=case):
                 self.simulate(existing=True, error=case)
 

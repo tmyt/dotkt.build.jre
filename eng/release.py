@@ -1,5 +1,6 @@
 """Check the JRE release inputs. Only --publish on the matching tag performs uploads."""
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -11,7 +12,8 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
-FEED = "https://dotkt.utatane.dev/nuget/index.json"
+FEED = "https://api.nuget.org/v3/index.json"
+FLAT_CONTAINER = "https://api.nuget.org/v3-flatcontainer"
 
 
 def digest(path):
@@ -84,14 +86,24 @@ def check_tag(tag, commit):
 
 
 def check_feed(package, version, directory):
-    # --skip-duplicate also succeeds for conflicting bytes. Check the actual public V3 content.
-    base = "https://dotkt.utatane.dev/nuget/flat"
+    # NuGet.org signs packages. Its verified content hash covers the original bytes,
+    # unlike a digest of the signed download. Check it even after --skip-duplicate.
     name = package.name.removesuffix(f".{version}.nupkg").lower()
-    url = f"{base}/{name}/{version}/{package.name.lower()}"
+    url = f"{FLAT_CONTAINER}/{name}/{version}/{package.name.lower()}"
     downloaded = directory / "feed.nupkg"
-    subprocess.run(["curl", "-fsSL", "--retry", "5", "--retry-all-errors",
-                    "--max-time", "180", "-o", downloaded, url], check=True)
-    if digest(downloaded) != digest(package):
+    # --retry-all-errors includes the 404 while the new version is being indexed.
+    subprocess.run(["curl", "-fsSL", "--retry", "60", "--retry-all-errors",
+                    "--retry-delay", "15", "--retry-max-time", "900", "--max-time", "180",
+                    "-o", downloaded, url], check=True)
+    result = subprocess.run(["dotnet", "nuget", "verify", "--all",
+                             "--force-english-output", downloaded],
+                            check=True, stdout=subprocess.PIPE, text=True)
+    lines = {line.lstrip() for line in result.stdout.splitlines()}
+    if "Signature type: Repository" not in lines:
+        raise ValueError(f"Missing repository signature for {package.name}")
+    with package.open("rb") as stream:
+        content_hash = base64.b64encode(hashlib.file_digest(stream, "sha512").digest()).decode("ascii")
+    if f"Content hash: {content_hash}" not in lines:
         raise ValueError(f"Public feed differs from the release for {package.name}")
 
 
@@ -124,6 +136,7 @@ def publish(version, commit, packages, sources):
                                      "--api-key", os.environ["NUGET_API_KEY"], "--skip-duplicate"])
             if result.returncode:
                 raise RuntimeError(f"NuGet push failed for {package.name}")
+        for package in packages:
             check_feed(package, version, Path(tmp))
 
 
